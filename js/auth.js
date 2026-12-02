@@ -29,6 +29,12 @@
   var authModeInitialized = false;
   var currentMode = "login";
 
+  global.addEventListener("bsl:error", function (event) {
+    if (event.detail && event.detail.message) {
+      showAlert(event.detail.message, "error");
+    }
+  });
+
   function animateAuthHeight(startHeight, endHeight) {
     if (!authWrap || !authWrap.animate) return;
     if (global.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -58,19 +64,28 @@
   var nextPage = safeNext(new URLSearchParams(global.location.search).get("next"));
 
   // Someone who is already signed in should go straight to their destination.
-  if (BSL.getCurrentUser()) {
-    global.location.replace(nextPage);
-    return;
+  function redirectIfSignedIn() {
+    if (BSL.getCurrentUser()) {
+      global.location.replace(nextPage);
+      return true;
+    }
+    return false;
   }
 
-  if (!BSL.storageAvailable()) {
+  if (BSL.ready) {
+    BSL.ready.then(redirectIfSignedIn);
+  } else {
+    redirectIfSignedIn();
+  }
+
+  if (!BSL.usesFirebase && !BSL.storageAvailable()) {
     showAlert(
       "This browser has blocked local storage, so accounts cannot be read or saved. Allow site data for this page, then reload.",
       "error"
     );
     loginSubmit.disabled = true;
     registerSubmit.disabled = true;
-  } else if (!global.crypto || !global.crypto.subtle) {
+  } else if (!BSL.usesFirebase && (!global.crypto || !global.crypto.subtle)) {
     showAlert(
       "This browser cannot securely process passwords. Please open the site in an updated version of Chrome, Edge, Firefox, or Safari.",
       "error"

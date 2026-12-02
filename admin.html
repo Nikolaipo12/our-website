@@ -134,6 +134,22 @@
         </div>
 
         <div class="admin-stack">
+          <section class="panel" id="admin-notifications" aria-labelledby="admin-notifications-heading">
+            <div class="panel-head">
+              <div>
+                <h2 id="admin-notifications-heading">
+                  Notifications
+                  <span class="count-pill" id="admin-notifications-count">0</span>
+                </h2>
+                <p>New service requests and concerns appear here as soon as residents submit them.</p>
+              </div>
+              <button type="button" class="small-button" id="admin-mark-all-notifications" hidden>
+                Mark all as read
+              </button>
+            </div>
+            <div class="record-list" id="admin-notifications-list" aria-live="polite"></div>
+          </section>
+
           <section class="panel" id="admin-announcements" aria-labelledby="admin-announcements-heading">
             <div class="panel-head">
               <div>
@@ -268,6 +284,8 @@
     </dialog>
 
     <script src="js/db.js"></script>
+    <script src="js/firebase-config.js"></script>
+    <script src="js/firebase-backend.js"></script>
     <script src="js/site.js"></script>
     <script src="js/admin.js"></script>
   </body>

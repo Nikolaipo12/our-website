@@ -1,0 +1,138 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function defaultAdminEmail() {
+      return 'nikkolai@gmail.com';
+    }
+
+    match /users/{uid} {
+      allow read: if isSelf(uid) || isAdmin();
+
+      allow create: if isSelf(uid)
+        && request.resource.data.role in ['resident', 'admin']
+        && (
+          request.resource.data.role == 'resident'
+          || request.auth.token.email == defaultAdminEmail()
+        );
+
+      allow update: if (
+          isAdmin()
+          && (uid != request.auth.uid || request.resource.data.role == 'admin')
+        )
+        || (
+          isSelf(uid)
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['firstName', 'lastName', 'phone', 'address', 'updatedAt'])
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    match /requests/{requestId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'Pending';
+
+      allow update: if isAdmin()
+        || (
+          signedIn()
+          && resource.data.userId == request.auth.uid
+          && resource.data.status == 'Pending'
+          && request.resource.data.status == 'Pending'
+        );
+
+      allow delete: if isAdmin()
+        || (
+          signedIn()
+          && resource.data.userId == request.auth.uid
+          && resource.data.status == 'Pending'
+        );
+    }
+
+    match /concerns/{concernId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'Open';
+
+      allow update: if isAdmin();
+
+      allow delete: if isAdmin()
+        || (
+          signedIn()
+          && resource.data.userId == request.auth.uid
+          && resource.data.status == 'Open'
+        );
+    }
+
+    match /announcements/{announcementId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.residentId == request.auth.uid);
+
+      allow create: if signedIn()
+        && request.resource.data.residentId == request.auth.uid
+        && request.resource.data.readBy == []
+        && (
+          (
+            request.resource.data.type == 'request'
+            && exists(/databases/$(database)/documents/requests/$(request.resource.data.recordId))
+            && get(/databases/$(database)/documents/requests/$(request.resource.data.recordId)).data.userId == request.auth.uid
+          )
+          || (
+            request.resource.data.type == 'concern'
+            && exists(/databases/$(database)/documents/concerns/$(request.resource.data.recordId))
+            && get(/databases/$(database)/documents/concerns/$(request.resource.data.recordId)).data.userId == request.auth.uid
+          )
+        );
+
+      allow update: if isAdmin();
+
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.residentId == request.auth.uid);
+    }
+
+    match /counters/{counterId} {
+      allow read, write: if signedIn();
+    }
+
+    match /fcmTokens/{token} {
+      allow read: if isAdmin();
+
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid;
+
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid;
+
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+  }
+}

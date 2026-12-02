@@ -16,13 +16,27 @@ When you are signed in, the full name, contact number, and address on both forms
 >
 > Passwords are hashed with PBKDF2 in the browser, which needs a secure browser context. Current Chrome, Edge, Firefox, and Safari support this for local files and localhost.
 
+## Two modes: Firebase or local demo
+
+This build supports a **shared Firebase backend** for cross-device accounts, requests, concerns, announcements, and push notifications. When `js/firebase-config.js` contains real Firebase values, the site automatically uses:
+
+- Firebase Authentication for accounts,
+- Firestore for shared data and live updates,
+- Firebase Cloud Messaging for administrator push notifications, including when the admin page is closed.
+
+When the config still contains `REPLACE_WITH_...` placeholders, the site falls back to the original browser-only localStorage demo. This means you can open the site and test the UI before creating a Firebase project.
+
+**To enable cross-device mode, follow [`FIREBASE-SETUP.md`](FIREBASE-SETUP.md).** It covers the Firebase project, Authentication, Firestore, the VAPID key, deploying rules and Cloud Functions, creating the first administrator, and testing on two devices.
+
 ## Where the data is saved
 
-The demo uses **browser local storage** as its database. Nothing is sent to a server.
+In **Firebase mode**, data is stored in Cloud Firestore and accounts are managed by Firebase Authentication. Every device that signs in sees the same records. Administrators receive push notifications through a service worker and Cloud Functions.
+
+In **local demo mode**, the site uses **browser local storage** as its database. Nothing is sent to a server.
 
 | Local storage key | Contents |
 | --- | --- |
-| `bsl.db.v1` | `users`, `requests`, `concerns`, and `announcements` tables plus reference-number counters |
+| `bsl.db.v1` | `users`, `requests`, `concerns`, `announcements`, and `notifications` tables plus reference-number counters |
 | `bsl.session.v1` | The signed-in account and session expiry |
 | `bsl.flash.v1` | Short-lived confirmation messages |
 
@@ -42,7 +56,7 @@ Open the browser console on any site page and run:
 BSL.resetDatabase();
 ```
 
-Then reload the page.
+Then reload the page. In Firebase mode, this signs the current account out; it does not delete Firestore records. Remove Firestore documents from the Firebase Console if you need to clear the shared database.
 
 ## Default administrator
 
@@ -78,6 +92,7 @@ Safeguards:
 ## What the admin panel can do
 
 - See totals for registered residents, requests, concerns, and items needing attention.
+- Receive an in-app notification whenever a resident files a service request or submits a concern. The admin panel inbox shows the unread count, and a bell with the same count appears in the site header for administrators. In Firebase mode, notifications update live across devices and also arrive as browser push notifications, even when the admin page is closed.
 - Add, edit, and delete the announcements shown on the home page and `announcements.html`. Announcement controls are visible only to administrators.
 - View every service request with the resident's name, contact details, address, purpose, and reference number.
 - Change a request's status: Pending, Processing, Ready for Pickup, or Completed.
@@ -86,7 +101,7 @@ Safeguards:
 - Write a response to a concern; the resident sees it in their portal.
 - Promote residents to administrators and demote administrators back to residents.
 
-Residents see status changes, responses, and new announcements the next time they open or refresh the relevant page.
+In Firebase mode, residents see status changes, responses, and new announcements live through Firestore listeners. In local demo mode, they see them the next time they open or refresh the relevant page.
 
 In the portal, a resident can cancel their own service request while it is still **Pending**, or their own concern while it is still **Open**. Cancelling permanently deletes that record from the local database, so it disappears from both the resident portal and the admin panel. Once the barangay office starts processing an item, it can no longer be cancelled from the portal. Administrators can permanently delete any request or concern from the admin panel using its **Delete** button. Resident cancellations, admin deletions, and account-role changes open an in-site confirmation dialog; choosing **Keep**, pressing Escape, or clicking outside the dialog leaves the record untouched.
 
@@ -94,8 +109,9 @@ In the portal, a resident can cancel their own service request while it is still
 
 - Emails are unique and case-insensitive.
 - Passwords must be at least 8 characters and include a letter and a number.
-- Passwords are stored as a PBKDF2-SHA-256 hash with a random 16-byte salt and 150,000 iterations. Plain-text passwords are never stored.
-- Sessions expire after 30 days when “Keep me signed in” is checked, or after 12 hours otherwise.
+- In **Firebase mode**, Firebase Authentication stores and verifies passwords. The site never stores them in Firestore.
+- In **local demo mode**, passwords are stored as a PBKDF2-SHA-256 hash with a random 16-byte salt and 150,000 iterations. Plain-text passwords are never stored.
+- Local demo sessions expire after 30 days when “Keep me signed in” is checked, or after 12 hours otherwise. Firebase sessions follow the persistence option chosen at sign-in.
 
 ## Files added or changed
 
@@ -103,12 +119,20 @@ In the portal, a resident can cancel their own service request while it is still
 | --- | --- |
 | `login.html` | Combined login and registration page |
 | `portal.html` + `js/portal.js` | Resident dashboard that displays submitted requests and concerns, with permanent cancellation for items still open |
-| `admin.html` + `js/admin.js` | Administrator dashboard, including announcement management |
-| `js/db.js` | Local database, authentication, roles, announcements, and all data operations |
+| `admin.html` + `js/admin.js` | Administrator dashboard, including the notification inbox and announcement management |
+| `js/db.js` | Local database, authentication, roles, announcements, notifications, and all data operations |
 | `js/auth.js` | Login/registration page behaviour |
 | `js/forms.js` | Database submission for `services.html` and `concerns.html` |
 | `js/announcements.js` | Public announcement lists and the announcement detail dialog |
-| `js/site.js` | Header account-state label, page transitions, and the shared confirmation dialog |
+| `js/site.js` | Header account-state label, administrator notification bell, page transitions, and the shared confirmation dialog |
+| `js/firebase-config.js` | Firebase project values, VAPID key, and default-admin details |
+| `js/firebase-backend.js` | Firebase Auth, Firestore, live updates, and FCM token registration; replaces the localStorage backend when configured |
+| `firebase-messaging-sw.js` | Service worker that displays background push notifications |
+| `functions/index.js` | Cloud Functions that send push notifications to administrators |
+| `functions/package.json` | Cloud Functions dependencies and Node runtime |
+| `firestore.rules` | Firestore security rules for users, requests, concerns, announcements, notifications, counters, and FCM tokens |
+| `firebase.json` | Firebase CLI configuration for rules, functions, and optional Hosting |
+| `FIREBASE-SETUP.md` | Step-by-step Firebase setup and cross-device testing guide |
 | `styles.css` | Styling for the account, portal, admin, announcement, and confirmation screens |
 
 The existing public pages now link to the portal, prefill resident details, and save requests/concerns to the database instead of opening an email draft. The portal is a tracker only; creating a request or concern happens on the public forms.
@@ -121,6 +145,7 @@ This build intentionally has **no SQL schema file** and does not require one. Al
 - `requests` — service requests
 - `concerns` — concerns and suggestions
 - `announcements` — public announcements
+- `notifications` — administrator alerts for new requests and concerns
 - `counters` — reference-number counters
 
-If the project later needs data shared across devices, rewrite the `BSL` functions in `js/db.js` to call an API. That API can use any database or a managed backend; the front-end does not depend on a schema file.
+For cross-device use, `js/firebase-backend.js` replaces the localStorage data layer with Firebase Authentication and Cloud Firestore. The Firestore collections are `users`, `requests`, `concerns`, `announcements`, `notifications`, `counters`, and `fcmTokens`. See `FIREBASE-SETUP.md` for the full setup and deployment steps.

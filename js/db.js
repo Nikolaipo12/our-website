@@ -92,7 +92,8 @@
       requests: [],
       concerns: [],
       announcements: [],
-      counters: { user: 0, request: 0, concern: 0, announcement: 0 }
+      notifications: [],
+      counters: { user: 0, request: 0, concern: 0, announcement: 0, notification: 0 }
     };
   }
 
@@ -220,6 +221,10 @@
         ? seedAnnouncements()
         : stored.announcements;
 
+      // Notifications were added after the first portal build. Older
+      // databases start with an empty inbox instead of failing.
+      database.notifications = Array.isArray(stored.notifications) ? stored.notifications : [];
+
       var counters = stored.counters && typeof stored.counters === "object" ? stored.counters : {};
       database.counters.user = Math.max(Number(counters.user) || 0, database.users.length);
       database.counters.request = Math.max(Number(counters.request) || 0, database.requests.length);
@@ -227,6 +232,10 @@
       database.counters.announcement = Math.max(
         Number(counters.announcement) || 0,
         database.announcements.length
+      );
+      database.counters.notification = Math.max(
+        Number(counters.notification) || 0,
+        database.notifications.length
       );
     }
 
@@ -508,6 +517,41 @@
     }
   }
 
+  /* ---------- Administrator notifications ---------- */
+
+  function addNotification(database, input) {
+    database.counters.notification += 1;
+    var notification = {
+      id: "ntf_" + database.counters.notification + "_" + randomHex(4),
+      type: input.type,
+      recordId: input.recordId,
+      referenceNo: input.referenceNo,
+      title: input.title,
+      message: input.message,
+      residentName: input.residentName,
+      residentId: input.residentId,
+      createdAt: nowIso(),
+      // Each administrator has their own read state for the same inbox.
+      readBy: []
+    };
+    database.notifications.push(notification);
+    return notification;
+  }
+
+  function removeNotificationsForRecord(database, recordId) {
+    database.notifications = database.notifications.filter(function (notification) {
+      return notification.recordId !== recordId;
+    });
+  }
+
+  function markRecordNotificationsRead(database, recordId, adminId) {
+    database.notifications.forEach(function (notification) {
+      if (notification.recordId !== recordId) return;
+      if (!Array.isArray(notification.readBy)) notification.readBy = [];
+      if (notification.readBy.indexOf(adminId) === -1) notification.readBy.push(adminId);
+    });
+  }
+
   function createRequest(userId, input) {
     ensureStorage();
 
@@ -538,6 +582,23 @@
     };
 
     database.requests.push(request);
+    addNotification(database, {
+      type: "request",
+      recordId: request.id,
+      referenceNo: request.referenceNo,
+      title: "New service request",
+      message:
+        user.firstName +
+        " " +
+        user.lastName +
+        " requested " +
+        request.type +
+        " (" +
+        request.referenceNo +
+        ").",
+      residentName: user.firstName + " " + user.lastName,
+      residentId: user.id
+    });
     saveDatabase(database);
     return request;
   }
@@ -575,6 +636,21 @@
     };
 
     database.concerns.push(concern);
+    addNotification(database, {
+      type: "concern",
+      recordId: concern.id,
+      referenceNo: concern.referenceNo,
+      title: "New concern",
+      message:
+        name +
+        " submitted a concern: " +
+        concern.subject +
+        " (" +
+        concern.referenceNo +
+        ").",
+      residentName: name,
+      residentId: user.id
+    });
     saveDatabase(database);
     return concern;
   }
@@ -617,6 +693,7 @@
     }
 
     var removed = database.requests.splice(index, 1)[0];
+    removeNotificationsForRecord(database, removed.id);
     saveDatabase(database);
     return removed;
   }
@@ -641,6 +718,7 @@
     }
 
     var removed = database.concerns.splice(index, 1)[0];
+    removeNotificationsForRecord(database, removed.id);
     saveDatabase(database);
     return removed;
   }
@@ -755,6 +833,81 @@
       });
   }
 
+  function listNotifications(adminUserId) {
+    var database = getDatabase();
+    var admin = requireAdmin(database, adminUserId);
+
+    return database.notifications
+      .slice()
+      .sort(function (a, b) {
+        return new Date(b.createdAt) - new Date(a.createdAt);
+      })
+      .map(function (notification) {
+        var readBy = Array.isArray(notification.readBy) ? notification.readBy : [];
+        return {
+          id: notification.id,
+          type: notification.type,
+          recordId: notification.recordId,
+          referenceNo: notification.referenceNo,
+          title: notification.title,
+          message: notification.message,
+          residentName: notification.residentName,
+          residentId: notification.residentId,
+          createdAt: notification.createdAt,
+          read: readBy.indexOf(admin.id) !== -1
+        };
+      });
+  }
+
+  function countUnreadNotifications(adminUserId) {
+    var database = getDatabase();
+    var admin = requireAdmin(database, adminUserId);
+
+    return database.notifications.filter(function (notification) {
+      var readBy = Array.isArray(notification.readBy) ? notification.readBy : [];
+      return readBy.indexOf(admin.id) === -1;
+    }).length;
+  }
+
+  function markNotificationRead(adminUserId, notificationId) {
+    ensureStorage();
+
+    var database = getDatabase();
+    var admin = requireAdmin(database, adminUserId);
+    var notification = null;
+
+    for (var i = 0; i < database.notifications.length; i += 1) {
+      if (database.notifications[i].id === notificationId) {
+        notification = database.notifications[i];
+        break;
+      }
+    }
+    if (!notification) throw new Error("That notification could not be found.");
+
+    if (!Array.isArray(notification.readBy)) notification.readBy = [];
+    if (notification.readBy.indexOf(admin.id) === -1) {
+      notification.readBy.push(admin.id);
+      saveDatabase(database);
+    }
+    return true;
+  }
+
+  function markAllNotificationsRead(adminUserId) {
+    ensureStorage();
+
+    var database = getDatabase();
+    var admin = requireAdmin(database, adminUserId);
+
+    database.notifications.forEach(function (notification) {
+      if (!Array.isArray(notification.readBy)) notification.readBy = [];
+      if (notification.readBy.indexOf(admin.id) === -1) {
+        notification.readBy.push(admin.id);
+      }
+    });
+    saveDatabase(database);
+    return true;
+  }
+
   function updateRequestStatus(adminUserId, requestId, status) {
     ensureStorage();
 
@@ -777,6 +930,8 @@
     var request = database.requests[index];
     request.status = status;
     request.updatedAt = nowIso();
+    // Handling the record from the request list counts as reading its alert.
+    markRecordNotificationsRead(database, request.id, adminUserId);
     saveDatabase(database);
     return request;
   }
@@ -797,6 +952,7 @@
     if (index === -1) throw new Error("That service request could not be found.");
 
     var removed = database.requests.splice(index, 1)[0];
+    removeNotificationsForRecord(database, removed.id);
     saveDatabase(database);
     return removed;
   }
@@ -817,6 +973,7 @@
     if (index === -1) throw new Error("That concern could not be found.");
 
     var removed = database.concerns.splice(index, 1)[0];
+    removeNotificationsForRecord(database, removed.id);
     saveDatabase(database);
     return removed;
   }
@@ -848,6 +1005,8 @@
     concern.status = status;
     concern.response = reply;
     concern.updatedAt = nowIso();
+    // Handling the record from the concern list counts as reading its alert.
+    markRecordNotificationsRead(database, concern.id, adminUserId);
     saveDatabase(database);
     return concern;
   }
@@ -1102,32 +1261,46 @@
     }
   }
 
+  function asPromise(fn) {
+    return function () {
+      try {
+        return Promise.resolve(fn.apply(null, arguments));
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    };
+  }
+
   global.BSL = {
     storageAvailable: storageAvailable,
     registerUser: registerUser,
     loginUser: loginUser,
     getCurrentUser: getCurrentUser,
-    logout: logout,
-    createRequest: createRequest,
-    createConcern: createConcern,
+    logout: asPromise(logout),
+    createRequest: asPromise(createRequest),
+    createConcern: asPromise(createConcern),
     listRequests: listRequests,
     listConcerns: listConcerns,
-    cancelRequest: cancelRequest,
-    cancelConcern: cancelConcern,
+    cancelRequest: asPromise(cancelRequest),
+    cancelConcern: asPromise(cancelConcern),
     hasAdmin: hasAdmin,
     claimAdmin: claimAdmin,
     listResidents: listResidents,
     listAllRequests: listAllRequests,
     listAllConcerns: listAllConcerns,
-    updateRequestStatus: updateRequestStatus,
-    updateConcernStatus: updateConcernStatus,
-    deleteRequestAsAdmin: deleteRequestAsAdmin,
-    deleteConcernAsAdmin: deleteConcernAsAdmin,
-    setUserRole: setUserRole,
+    listNotifications: listNotifications,
+    countUnreadNotifications: countUnreadNotifications,
+    markNotificationRead: asPromise(markNotificationRead),
+    markAllNotificationsRead: asPromise(markAllNotificationsRead),
+    updateRequestStatus: asPromise(updateRequestStatus),
+    updateConcernStatus: asPromise(updateConcernStatus),
+    deleteRequestAsAdmin: asPromise(deleteRequestAsAdmin),
+    deleteConcernAsAdmin: asPromise(deleteConcernAsAdmin),
+    setUserRole: asPromise(setUserRole),
     listAnnouncements: listAnnouncements,
-    createAnnouncement: createAnnouncement,
-    updateAnnouncement: updateAnnouncement,
-    deleteAnnouncement: deleteAnnouncement,
+    createAnnouncement: asPromise(createAnnouncement),
+    updateAnnouncement: asPromise(updateAnnouncement),
+    deleteAnnouncement: asPromise(deleteAnnouncement),
     flash: flash,
     consumeFlash: consumeFlash,
     saveDraft: saveDraft,

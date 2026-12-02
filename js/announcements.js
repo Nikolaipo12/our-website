@@ -5,6 +5,8 @@
   var BSL = global.BSL;
   if (!BSL) return;
 
+  var applyAnnouncementFilter = null;
+
   function make(tag, className, text) {
     var node = document.createElement(tag);
     if (className) node.className = className;
@@ -203,11 +205,20 @@
     Array.prototype.forEach.call(inputs, function (input) {
       input.addEventListener("change", applyFilter);
     });
+    applyAnnouncementFilter = applyFilter;
     applyFilter();
   }
 
-  renderPage();
-  renderRecent();
-  initFilters();
-  initDialog();
+  function refreshAnnouncements() {
+    renderPage();
+    renderRecent();
+    if (applyAnnouncementFilter) applyAnnouncementFilter();
+  }
+
+  (BSL.ready || Promise.resolve()).then(function () {
+    refreshAnnouncements();
+    initFilters();
+    initDialog();
+    global.addEventListener("bsl:data", refreshAnnouncements);
+  });
 })(window);

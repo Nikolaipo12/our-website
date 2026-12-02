@@ -5,6 +5,7 @@
   var BSL = global.BSL;
   if (!BSL) return;
 
+  (BSL.ready || Promise.resolve()).then(function () {
   var page = document.body.getAttribute("data-page");
   var form = document.getElementById(page === "services" ? "service-request-form" : "concern-request-form");
   if (!form) return;
@@ -103,8 +104,12 @@
     showAlert("Your draft has been restored. Review your details and submit when ready.", "info");
   }
 
+  var submitting = false;
+
   form.addEventListener("submit", function (event) {
     event.preventDefault();
+
+    if (submitting) return;
 
     var currentUser = BSL.getCurrentUser();
     if (!currentUser) {
@@ -122,35 +127,44 @@
       return;
     }
 
-    try {
-      if (page === "services") {
-        var request = BSL.createRequest(currentUser.id, {
-          type: document.getElementById("service-type").value,
-          purpose: document.getElementById("service-purpose").value,
-          contactNumber: currentUser.phone,
-          address: currentUser.address
-        });
+    submitting = true;
+
+    var submission =
+      page === "services"
+        ? BSL.createRequest(currentUser.id, {
+            type: document.getElementById("service-type").value,
+            purpose: document.getElementById("service-purpose").value,
+            contactNumber: currentUser.phone,
+            address: currentUser.address
+          })
+        : BSL.createConcern(currentUser.id, {
+            name: currentUser.fullName,
+            contact: currentUser.phone,
+            category: document.getElementById("concern-category").value,
+            subject: document.getElementById("concern-subject").value,
+            message: document.getElementById("concern-message").value
+          });
+
+    submission
+      .then(function (record) {
         BSL.flash(
-          "Your service request was submitted. Reference " + request.referenceNo + ". You can track it below.",
+          (page === "services"
+            ? "Your service request was submitted. Reference "
+            : "Your concern was submitted. Reference ") +
+            record.referenceNo +
+            ". You can track it below.",
           "success"
         );
-        global.location.href = "portal.html#requests";
-      } else {
-        var concern = BSL.createConcern(currentUser.id, {
-          name: currentUser.fullName,
-          contact: currentUser.phone,
-          category: document.getElementById("concern-category").value,
-          subject: document.getElementById("concern-subject").value,
-          message: document.getElementById("concern-message").value
-        });
-        BSL.flash(
-          "Your concern was submitted. Reference " + concern.referenceNo + ". You can track it below.",
-          "success"
+        global.location.href =
+          page === "services" ? "portal.html#requests" : "portal.html#concerns";
+      })
+      .catch(function (error) {
+        submitting = false;
+        showAlert(
+          error.message || "Your form could not be submitted. Please try again.",
+          "error"
         );
-        global.location.href = "portal.html#concerns";
-      }
-    } catch (error) {
-      showAlert(error.message || "Your form could not be submitted. Please try again.", "error");
-    }
+      });
+  });
   });
 })(window);

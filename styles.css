@@ -3560,6 +3560,87 @@ footer :focus-visible,
   #nav-toggle:checked ~ .mobile-menu > a{ transition-delay: 0s; }
 }
 
+/* ---------- Administrator notifications ---------- */
+
+.admin-notification-bell{
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-muted);
+  text-decoration: none;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+.admin-notification-bell svg{ width: 20px; height: 20px; }
+.admin-notification-bell:hover,
+.admin-notification-bell:focus-visible{
+  border-color: var(--primary);
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+.admin-notification-bell.has-unread{
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.admin-notification-badge{
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--primary);
+  box-shadow: 0 0 0 2px var(--surface);
+  color: #ffffff;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 18px;
+  text-align: center;
+}
+
+.notification-record.is-unread{
+  margin: 6px 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  border-radius: 0 10px 10px 0;
+  background: var(--surface-subtle);
+}
+.notification-record.is-unread:first-child{ margin-top: 0; }
+.notification-record .record-footer{ margin-top: 10px; }
+.notification-new{
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+#admin-notifications,
+#admin-requests,
+#admin-concerns{ scroll-margin-top: 108px; }
+
+@media (max-width: 1180px){
+  .nav-inner > .admin-notification-bell{ margin-left: auto; }
+  .nav-inner > .admin-notification-bell + .menu-toggle,
+  .nav-inner > .admin-notification-bell + .cta-button + .menu-toggle{ margin-left: 0; }
+}
+
 @media print{
   .page-loader{ display: none !important; }
   .topbar,

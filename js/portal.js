@@ -5,6 +5,7 @@
   var BSL = global.BSL;
   if (!BSL) return;
 
+  (BSL.ready || Promise.resolve()).then(function () {
   var user = BSL.getCurrentUser();
   if (!user) {
     global.location.replace("login.html?next=portal.html");
@@ -222,14 +223,15 @@
       .then(function (confirmed) {
         if (!confirmed) return;
 
-        try {
-          BSL.cancelRequest(user.id, requestId);
-          render();
-          clearPageAlert();
-          showPageAlert("The service request has been cancelled and removed.", "info", true);
-        } catch (error) {
-          showPageAlert(error.message || "The request could not be cancelled.", "error", true);
-        }
+        BSL.cancelRequest(user.id, requestId)
+          .then(function () {
+            render();
+            clearPageAlert();
+            showPageAlert("The service request has been cancelled and removed.", "info", true);
+          })
+          .catch(function (error) {
+            showPageAlert(error.message || "The request could not be cancelled.", "error", true);
+          });
       });
   });
 
@@ -256,14 +258,15 @@
       .then(function (confirmed) {
         if (!confirmed) return;
 
-        try {
-          BSL.cancelConcern(user.id, concernId);
-          render();
-          clearPageAlert();
-          showPageAlert("The concern has been cancelled and removed.", "info", true);
-        } catch (error) {
-          showPageAlert(error.message || "The concern could not be cancelled.", "error", true);
-        }
+        BSL.cancelConcern(user.id, concernId)
+          .then(function () {
+            render();
+            clearPageAlert();
+            showPageAlert("The concern has been cancelled and removed.", "info", true);
+          })
+          .catch(function (error) {
+            showPageAlert(error.message || "The concern could not be cancelled.", "error", true);
+          });
       });
   });
 
@@ -277,16 +280,33 @@
   }
 
   document.getElementById("logout-button").addEventListener("click", function () {
-    BSL.logout();
-    global.location.href = "index.html";
+    var result = BSL.logout();
+    if (result && typeof result.then === "function") {
+      result.then(function () {
+        global.location.href = "index.html";
+      });
+    } else {
+      global.location.href = "index.html";
+    }
   });
 
   prefillAccountDetails();
   render();
   refreshAdminUi();
 
+  global.addEventListener("bsl:data", function () {
+    if (BSL.getCurrentUser()) render();
+  });
+
+  global.addEventListener("bsl:error", function (event) {
+    if (event.detail && event.detail.message) {
+      showPageAlert(event.detail.message, "error", false);
+    }
+  });
+
   var flash = BSL.consumeFlash();
   if (flash && flash.message) {
     showPageAlert(flash.message, flash.type || "info", false);
   }
+  });
 })(window);

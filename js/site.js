@@ -3,16 +3,22 @@
   "use strict";
 
   var BSL = global.BSL;
-  var user = BSL ? BSL.getCurrentUser() : null;
+  var user = null;
   var isPortalPage = document.body.getAttribute("data-page") === "portal";
 
-  document.querySelectorAll('a.cta-button[href="portal.html"]').forEach(function (link) {
-    if (user) {
-      link.textContent = "My Portal";
-    } else if (!isPortalPage) {
-      link.textContent = "Resident Login";
-    }
-  });
+  function updateHeaderAccount() {
+    user = BSL ? BSL.getCurrentUser() : null;
+
+    document.querySelectorAll('a.cta-button[href="portal.html"]').forEach(function (link) {
+      if (user) {
+        link.textContent = "My Portal";
+      } else if (!isPortalPage) {
+        link.textContent = "Resident Login";
+      }
+    });
+
+    initAdminNotifications();
+  }
 
   var body = document.body;
   var reduceMotion =
@@ -165,6 +171,102 @@
   }
 
   global.showConfirmDialog = showConfirmDialog;
+
+  /* ---------- Administrator notifications ---------- */
+
+  function createBellIcon() {
+    var svgNS = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("aria-hidden", "true");
+
+    var path = document.createElementNS(svgNS, "path");
+    path.setAttribute(
+      "d",
+      "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"
+    );
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "1.7");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function buildAdminNotificationBell() {
+    var link = document.createElement("a");
+    link.className = "admin-notification-bell";
+    link.href = "admin.html#notifications";
+    link.setAttribute("aria-label", "Admin notifications");
+    link.appendChild(createBellIcon());
+
+    var badge = document.createElement("span");
+    badge.className = "admin-notification-badge";
+    badge.setAttribute("data-admin-notification-count", "");
+    badge.hidden = true;
+    link.appendChild(badge);
+    return link;
+  }
+
+  function updateAdminNotificationBadges() {
+    if (!user || user.role !== "admin" || !BSL) return;
+
+    var count = 0;
+    try {
+      count = BSL.countUnreadNotifications(user.id);
+    } catch (error) {
+      return;
+    }
+
+    var label =
+      count === 0 ? "Admin notifications" : "Admin notifications, " + count + " unread";
+    document.querySelectorAll(".admin-notification-bell").forEach(function (link) {
+      link.setAttribute("aria-label", label);
+      link.classList.toggle("has-unread", count > 0);
+    });
+    document.querySelectorAll("[data-admin-notification-count]").forEach(function (badge) {
+      badge.textContent = count > 99 ? "99+" : String(count);
+      badge.hidden = count === 0;
+    });
+  }
+
+  function initAdminNotifications() {
+    if (!user || user.role !== "admin" || !BSL) return;
+
+    var navInner = document.querySelector(".nav-inner");
+    if (navInner && !navInner.querySelector(".admin-notification-bell")) {
+      var bell = buildAdminNotificationBell();
+      var cta = navInner.querySelector(".cta-button");
+      var toggle = navInner.querySelector(".menu-toggle");
+
+      if (cta) navInner.insertBefore(bell, cta);
+      else if (toggle) navInner.insertBefore(bell, toggle);
+      else navInner.appendChild(bell);
+    }
+
+    updateAdminNotificationBadges();
+
+    global.addEventListener("storage", function (event) {
+      if (event.key && event.key !== "bsl.db.v1") return;
+      updateAdminNotificationBadges();
+    });
+    global.addEventListener("focus", updateAdminNotificationBadges);
+    global.setInterval(updateAdminNotificationBadges, 30000);
+  }
+
+  global.updateAdminNotificationBadges = updateAdminNotificationBadges;
+
+  global.addEventListener("bsl:data", function () {
+    user = BSL ? BSL.getCurrentUser() : null;
+    if (user) updateAdminNotificationBadges();
+  });
+
+  if (BSL && BSL.ready) {
+    BSL.ready.then(updateHeaderAccount).catch(updateHeaderAccount);
+  } else {
+    updateHeaderAccount();
+  }
 
   /* ---------- Mobile navigation ---------- */
 

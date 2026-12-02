@@ -5,6 +5,7 @@
   var BSL = global.BSL;
   if (!BSL) return;
 
+  (BSL.ready || Promise.resolve()).then(function () {
   var user = BSL.getCurrentUser();
   if (!user) {
     global.location.replace("login.html?next=admin.html");
@@ -17,6 +18,8 @@
   }
 
   var alertEl = document.getElementById("admin-alert");
+  var notificationsList = document.getElementById("admin-notifications-list");
+  var markAllNotificationsButton = document.getElementById("admin-mark-all-notifications");
   var announcementsList = document.getElementById("admin-announcements-list");
   var requestsList = document.getElementById("admin-requests-list");
   var concernsList = document.getElementById("admin-concerns-list");
@@ -136,6 +139,69 @@
     top.appendChild(actions);
     article.appendChild(top);
     article.appendChild(make("p", "record-text", announcement.body));
+
+    return article;
+  }
+
+  function formatNotificationTime(isoDate) {
+    var date = new Date(isoDate);
+    if (isNaN(date.getTime())) return "—";
+    return new Intl.DateTimeFormat("en-PH", {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit"
+    }).format(date);
+  }
+
+  function notificationRecord(notification) {
+    var isRequest = notification.type === "request";
+    var article = make(
+      "article",
+      "record admin-record notification-record" + (notification.read ? "" : " is-unread")
+    );
+
+    var top = make("div", "record-top");
+    var heading = make("div", "record-heading");
+    heading.appendChild(make("h3", null, notification.title));
+    heading.appendChild(
+      recordMeta([
+        isRequest ? "Service request" : "Concern",
+        notification.referenceNo,
+        notification.residentName,
+        "Received " + formatNotificationTime(notification.createdAt)
+      ])
+    );
+    top.appendChild(heading);
+
+    if (!notification.read) {
+      top.appendChild(make("span", "notification-new", "New"));
+    }
+    article.appendChild(top);
+
+    article.appendChild(make("p", "record-text", notification.message));
+
+    var footer = make("div", "record-footer");
+    footer.appendChild(
+      make(
+        "span",
+        "record-note",
+        notification.read ? "Opened" : "Unread notification"
+      )
+    );
+
+    var link = make("a", "text-link", isRequest ? "View request" : "View concern");
+    link.href = isRequest ? "#admin-requests" : "#admin-concerns";
+    link.setAttribute("data-notification-id", notification.id);
+    link.setAttribute(
+      "data-notification-target",
+      isRequest ? "admin-requests" : "admin-concerns"
+    );
+    var arrow = make("span", null, "→");
+    arrow.setAttribute("aria-hidden", "true");
+    link.appendChild(arrow);
+    footer.appendChild(link);
+    article.appendChild(footer);
 
     return article;
   }
@@ -298,10 +364,35 @@
   }
 
   function render() {
+    var notifications = BSL.listNotifications(user.id);
     var announcements = BSL.listAnnouncements();
     var requests = BSL.listAllRequests(user.id);
     var concerns = BSL.listAllConcerns(user.id);
     var residents = BSL.listResidents(user.id);
+    var unreadNotifications = notifications.filter(function (notification) {
+      return !notification.read;
+    }).length;
+
+    // Notifications
+    notificationsList.textContent = "";
+    if (notifications.length === 0) {
+      notificationsList.appendChild(
+        emptyState(
+          "No notifications yet",
+          "You will be alerted here when a resident files a service request or submits a concern."
+        )
+      );
+    } else {
+      var notificationFragment = document.createDocumentFragment();
+      notifications.forEach(function (notification) {
+        notificationFragment.appendChild(notificationRecord(notification));
+      });
+      notificationsList.appendChild(notificationFragment);
+    }
+    document.getElementById("admin-notifications-count").textContent = String(
+      unreadNotifications
+    );
+    markAllNotificationsButton.hidden = unreadNotifications === 0;
 
     // Announcements
     announcementsList.textContent = "";
@@ -372,6 +463,11 @@
     document.getElementById("admin-requests-count").textContent = String(requests.length);
     document.getElementById("admin-concerns-count").textContent = String(concerns.length);
     document.getElementById("admin-residents-count").textContent = String(residents.length);
+
+    // Keep the header bell badge in sync with actions on this page.
+    if (typeof global.updateAdminNotificationBadges === "function") {
+      global.updateAdminNotificationBadges();
+    }
   }
 
   document.getElementById("admin-name").textContent = user.fullName;
@@ -449,13 +545,14 @@
         .then(function (confirmed) {
           if (!confirmed) return;
 
-          try {
-            BSL.deleteAnnouncement(user.id, announcementId);
-            render();
-            showAlert("Announcement deleted from the public website.", "info", true);
-          } catch (error) {
-            showAlert(error.message || "The announcement could not be deleted.", "error", true);
-          }
+          BSL.deleteAnnouncement(user.id, announcementId)
+            .then(function () {
+              render();
+              showAlert("Announcement deleted from the public website.", "info", true);
+            })
+            .catch(function (error) {
+              showAlert(error.message || "The announcement could not be deleted.", "error", true);
+            });
         });
       return;
     }
@@ -485,28 +582,58 @@
       body: document.getElementById("announcement-body").value
     };
 
-    try {
-      if (announcementId) {
-        BSL.updateAnnouncement(user.id, announcementId, announcementInput);
-      } else {
-        BSL.createAnnouncement(user.id, announcementInput);
-      }
+    var savePromise = announcementId
+      ? BSL.updateAnnouncement(user.id, announcementId, announcementInput)
+      : BSL.createAnnouncement(user.id, announcementInput);
 
-      announcementDialog.close();
-      render();
-      showAlert(
-        announcementId
-          ? "Announcement updated. The public announcements page now shows the new version."
-          : "Announcement published. It is now visible on the public announcements page and home page.",
-        "success",
-        true
-      );
-    } catch (error) {
-      showDialogAlert(
-        announcementForm,
-        error.message || "The announcement could not be saved."
-      );
-    }
+    savePromise
+      .then(function () {
+        announcementDialog.close();
+        render();
+        showAlert(
+          announcementId
+            ? "Announcement updated. The public announcements page now shows the new version."
+            : "Announcement published. It is now visible on the public announcements page and home page.",
+          "success",
+          true
+        );
+      })
+      .catch(function (error) {
+        showDialogAlert(
+          announcementForm,
+          error.message || "The announcement could not be saved."
+        );
+      });
+  });
+
+  notificationsList.addEventListener("click", function (event) {
+    var link = event.target.closest("[data-notification-id]");
+    if (!link) return;
+
+    event.preventDefault();
+    var notificationId = link.getAttribute("data-notification-id");
+    var targetId = link.getAttribute("data-notification-target");
+
+    BSL.markNotificationRead(user.id, notificationId)
+      .then(function () {
+        render();
+        var target = document.getElementById(targetId);
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      })
+      .catch(function (error) {
+        showAlert(error.message || "The notification could not be updated.", "error", true);
+      });
+  });
+
+  markAllNotificationsButton.addEventListener("click", function () {
+    BSL.markAllNotificationsRead(user.id)
+      .then(function () {
+        render();
+        showAlert("All notifications marked as read.", "success", true);
+      })
+      .catch(function (error) {
+        showAlert(error.message || "The notifications could not be updated.", "error", true);
+      });
   });
 
   requestsList.addEventListener("change", function (event) {
@@ -515,22 +642,23 @@
 
     var nextStatus = select.value;
 
-    try {
-      BSL.updateRequestStatus(
-        user.id,
-        select.getAttribute("data-request-status"),
-        nextStatus
-      );
-      render();
-      showAlert(
-        "Service request status changed to “" + nextStatus + "”. The resident's portal has been updated.",
-        "success",
-        true
-      );
-    } catch (error) {
-      render();
-      showAlert(error.message || "The request status could not be updated.", "error", true);
-    }
+    BSL.updateRequestStatus(
+      user.id,
+      select.getAttribute("data-request-status"),
+      nextStatus
+    )
+      .then(function () {
+        render();
+        showAlert(
+          "Service request status changed to “" + nextStatus + "”. The resident's portal has been updated.",
+          "success",
+          true
+        );
+      })
+      .catch(function (error) {
+        render();
+        showAlert(error.message || "The request status could not be updated.", "error", true);
+      });
   });
 
   requestsList.addEventListener("click", function (event) {
@@ -556,13 +684,14 @@
       .then(function (confirmed) {
         if (!confirmed) return;
 
-        try {
-          BSL.deleteRequestAsAdmin(user.id, requestId);
-          render();
-          showAlert("Service request permanently deleted.", "success", true);
-        } catch (error) {
-          showAlert(error.message || "The service request could not be deleted.", "error", true);
-        }
+        BSL.deleteRequestAsAdmin(user.id, requestId)
+          .then(function () {
+            render();
+            showAlert("Service request permanently deleted.", "success", true);
+          })
+          .catch(function (error) {
+            showAlert(error.message || "The service request could not be deleted.", "error", true);
+          });
       });
   });
 
@@ -588,13 +717,14 @@
         .then(function (confirmed) {
           if (!confirmed) return;
 
-          try {
-            BSL.deleteConcernAsAdmin(user.id, concernId);
-            render();
-            showAlert("Concern permanently deleted.", "success", true);
-          } catch (error) {
-            showAlert(error.message || "The concern could not be deleted.", "error", true);
-          }
+          BSL.deleteConcernAsAdmin(user.id, concernId)
+            .then(function () {
+              render();
+              showAlert("Concern permanently deleted.", "success", true);
+            })
+            .catch(function (error) {
+              showAlert(error.message || "The concern could not be deleted.", "error", true);
+            });
         });
       return;
     }
@@ -607,22 +737,23 @@
     var statusSelect = container.querySelector("[data-concern-status]");
     var responseField = container.querySelector("[data-concern-response]");
 
-    try {
-      BSL.updateConcernStatus(
-        user.id,
-        concernId,
-        statusSelect.value,
-        responseField.value
-      );
-      render();
-      showAlert(
-        "Concern updated. The resident can now see the new status and response in their portal.",
-        "success",
-        true
-      );
-    } catch (error) {
-      showAlert(error.message || "The concern could not be updated.", "error", true);
-    }
+    BSL.updateConcernStatus(
+      user.id,
+      concernId,
+      statusSelect.value,
+      responseField.value
+    )
+      .then(function () {
+        render();
+        showAlert(
+          "Concern updated. The resident can now see the new status and response in their portal.",
+          "success",
+          true
+        );
+      })
+      .catch(function (error) {
+        showAlert(error.message || "The concern could not be updated.", "error", true);
+      });
   });
 
   residentsList.addEventListener("click", function (event) {
@@ -657,25 +788,71 @@
       .then(function (confirmed) {
         if (!confirmed) return;
 
-        try {
-          BSL.setUserRole(user.id, targetId, nextRole);
-          render();
-          showAlert(
-            isPromotion
-              ? residentName + " is now an administrator."
-              : residentName + " is now a resident account.",
-            "success",
-            true
-          );
-        } catch (error) {
-          showAlert(error.message || "The account role could not be changed.", "error", true);
-        }
+        BSL.setUserRole(user.id, targetId, nextRole)
+          .then(function () {
+            render();
+            showAlert(
+              isPromotion
+                ? residentName + " is now an administrator."
+                : residentName + " is now a resident account.",
+              "success",
+              true
+            );
+          })
+          .catch(function (error) {
+            showAlert(error.message || "The account role could not be changed.", "error", true);
+          });
       });
   });
 
   document.getElementById("admin-logout").addEventListener("click", function () {
-    BSL.logout();
-    global.location.href = "index.html";
+    var result = BSL.logout();
+    if (result && typeof result.then === "function") {
+      result.then(function () {
+        global.location.href = "index.html";
+      });
+    } else {
+      global.location.href = "index.html";
+    }
+  });
+
+  // Keep the inbox live when a resident submits from another tab.
+  global.addEventListener("storage", function (event) {
+    if (event.key && event.key !== "bsl.db.v1") return;
+    try {
+      render();
+    } catch (error) {
+      /* another tab may be mid-write; the next update will catch up */
+    }
+  });
+
+  // Firebase pushes data changes here, including submissions from other devices.
+  global.addEventListener("bsl:data", function () {
+    var current = BSL.getCurrentUser();
+    if (!current) {
+      global.location.replace("login.html?next=admin.html");
+      return;
+    }
+    if (current.role !== "admin") {
+      global.location.replace("portal.html");
+      return;
+    }
+
+    // Avoid wiping a response or status the admin is currently editing.
+    var active = document.activeElement;
+    if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+
+    try {
+      render();
+    } catch (error) {
+      /* the next snapshot will catch up */
+    }
+  });
+
+  global.addEventListener("bsl:error", function (event) {
+    if (event.detail && event.detail.message) {
+      showAlert(event.detail.message, "error", true);
+    }
   });
 
   render();
@@ -684,4 +861,5 @@
   if (flash && flash.message) {
     showAlert(flash.message, flash.type || "info", false);
   }
+  });
 })(window);
